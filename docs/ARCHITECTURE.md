@@ -1,6 +1,10 @@
 # Proposed Python design
 
-All modules below are future work under code/. The only model allowed anywhere in the solution is local Ollama llama3.2:latest.
+## Phase 2 implementation
+
+The implemented package uses marketing.tools.Tools for read-only retrieval and typed CSV rows. marketing.creative.Inspector caches local measurements in memory. marketing.analytics.Analysis supplies case-specific observations to marketing.experiments.analyze and marketing.analytics.markets.markets. OpenCV handles video without a separate FFmpeg command. Tesseract remains optional. These components run without an LLM. The controller, allocation engine and final evaluator remain future work.
+
+The following target design covers all phases under code/. The only model allowed anywhere in the solution is local Ollama llama3.2:latest.
 
 ## Execution path
 

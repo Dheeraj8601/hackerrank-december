@@ -1,5 +1,7 @@
 # Release checklist for later phases
 
+Phase 2 adds marketing/creative, marketing/analytics and marketing/experiments under code/. Include these sources and the updated requirements.txt. Reinstall OpenCV headless from the manifest on the reproduction machine. Keep decoded frames, inspection caches and installed binaries outside the ZIP. Document any optional Tesseract executable and language packs used for a scored run.
+
 No submission artifacts are produced by Phase 1. Follow [SUBMISSION.md](../SUBMISSION.md) and [trace instructions](../agent_trace_instructions.md). Prepare exactly three uploads at repository root.
 
 ## code.zip
