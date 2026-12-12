@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from ..creative.clearance import COPY_REQUIREMENTS
 
 
 class Strict(BaseModel):
@@ -61,9 +62,9 @@ def interpret(q, reading, scopes=None, brief=""):
                         ("secondary_operator", "operator"), ("objective", "objective"),
                         ("success_event", "event"), ("outcome_value_usd", "USD"),
                         ("incentive_cost_usd", "USD")):
-        value = getattr(q, field)
-        if value is not None:
-            add(field, str(value), str(value), unit)
+        field_value = getattr(q, field)
+        if field_value is not None:
+            add(field, str(field_value), str(field_value), unit)
     for kind, (pattern, unit) in PATTERNS.items():
         for match in re.finditer(pattern, q.question, re.I):
             add(kind, match[0], match[1], unit, not kind.startswith("test_"))
@@ -80,37 +81,62 @@ def interpret(q, reading, scopes=None, brief=""):
             r"shared cap published and effective on ([\d-]+) (?:was|is) \$(\d+)", q.question, re.I)
                     if date.fromisoformat(m[1]) <= q.as_of]
         if versions:
-            latest = max(versions, key=lambda m: m[1])
-            add("shared_cap", latest[0], latest[2], "USD")
+            effective = max(m[1] for m in versions)
+            current = [m for m in versions if m[1] == effective]
+            if len({m[2] for m in current}) == 1:
+                add("shared_cap", current[0][0], current[0][2], "USD")
+            else:
+                add("shared_cap", current[0][0], None, "USD")
         else:
             add("shared_cap", shared[0], None, "USD")
     if "live-mode" in q.question.lower() and "zero" in q.question.lower():
         add("misroutes", q.question, "0", "events")
     for match in re.finditer(r"placement approval requires[^.]*|signed storefront artwork clearance[^.]*",
                              q.question, re.I):
-        add("creative", match[0], None, "approval")
+        requirement = match[0].casefold().removeprefix("placement approval requires the shipped creative to use ")
+        if requirement in COPY_REQUIREMENTS:
+            add("creative_copy", match[0], requirement, "approval")
+        else:
+            add("creative", match[0], None, "approval")
+    for kind in ("min_spend", "max_spend", "reserve", "require", "max_cpo"):
+        matched = [r for r in rules if r.kind == kind]
+        if len({r.value for r in matched}) > 1:
+            add("conflict", " / ".join(r.quote for r in matched), None, kind)
     for hint in reading.constraints:
-        if hint.quote not in q.question:
+        # Normalize separators without accepting a paraphrase or guessed amount.
+        quote = hint.quote
+        if quote not in q.question:
+            normalized = quote.replace("_", " ").replace(r"\&", "&")
+            anchor = re.search(r"(?<!\w)" + re.escape(normalized) + r"(?!\w)", q.question, re.I)
+            if anchor:
+                quote = anchor[0]
+        if quote not in q.question:
+            if not hint.mandatory:
+                continue
             raise ValueError("unanchored language constraint")
-        if any(r.quote == hint.quote for r in rules):
+        if any(r.quote == quote for r in rules) or any(
+                hint.kind == "creative" and r.kind == "creative_copy" and quote in r.quote for r in rules):
+            continue
+        if hint.kind == "ad" and value(rules, "bundle") and re.fullmatch(r"ad_\d+|bundle", quote, re.I):
+            add("booking_context", quote, "fixed offer reference", "text", False)
             continue
         # A lone adjective copied from qualification prose cannot identify an ad.
-        if hint.kind == "ad" and re.fullmatch(r"[A-Za-z]+(?:-[A-Za-z]+)*", hint.quote):
+        if hint.kind == "ad" and re.fullmatch(r"[A-Za-z]+(?:[- ]+[A-Za-z]+)*", quote):
             vocabulary = set(re.findall("[a-z]+", (brief + " " + q.success_event).lower()))
-            words = set(hint.quote.lower().split("-"))
+            words = set(re.findall("[a-z]+", quote.lower()))
             if words <= vocabulary and not words & {"exclude", "only", "must", "never", "without"}:
-                add("qualification_context", hint.quote, q.success_event, "event", False)
+                add("qualification_context", quote, q.success_event, "event", False)
                 continue
         if hint.kind in ("geography", "channel", "audience") and scopes:
             fields = {"geography": ("region", "country"), "channel": ("channel", "platform"),
                       "audience": ("audience",)}[hint.kind]
             matches = [s for s, market in scopes.items() if any(
-                getattr(market.record, attr) == hint.quote for attr in fields)]
+                (getattr(market.record, attr) or "").casefold() == quote.casefold() for attr in fields)]
             if matches and hint.mandatory:
-                add("scope_filter", hint.quote, ",".join(sorted(matches)), hint.kind)
+                add("scope_filter", quote, ",".join(sorted(matches)), hint.kind)
                 continue
         # An interpretation may abstain but cannot introduce a price, cap or new eligibility.
-        add(hint.kind, hint.quote, None, "text", hint.mandatory)
+        add(hint.kind, quote, None, "text", hint.mandatory)
     return rules
 
 

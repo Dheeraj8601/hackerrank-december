@@ -1,5 +1,11 @@
 # Proposed Python design
 
+## Phase 4 implementation
+
+The runner accepts an intermediate directory and optional per-case checkpoints. Checkpoint identity binds the dataset, Python sources, inference mode and pinned model digest. A completed case stores its row and trace together. A fresh invocation can rebuild the final intermediate CSV from those records in input order and retry failed cases.
+
+The allocation validator enforces source caps and the signed constraints. Divisible allocations with intersecting scope and shared caps use a residual flow network. Other divisible placements retain the linear greedy path. Copy-only placement clearances use matching source copy. Visual and served-window clearances require further evidence. The separate evaluation command reconstructs the source context and validates persisted rows and traces. See [evaluation results](EVALUATION_RESULTS.md).
+
 ## Phase 3 implementation
 
 The [agent workflow](AGENT_ARCHITECTURE.md) binds Phase 1 retrieval and Phase 2 analysis to a local Ollama client, optimizer, independent allocation checks and intermediate writer. See [decision rules](DECISION_ENGINE.md) and [validation](OUTPUT_VALIDATION.md).

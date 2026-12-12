@@ -1,5 +1,6 @@
 import json
 from http.client import HTTPConnection, HTTPException
+from time import perf_counter
 
 MODEL = "llama3.2:latest"
 DIGEST = "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72"
@@ -46,11 +47,18 @@ class Ollama:
             payload["tools"] = tools
         else:
             payload["format"] = schema.model_json_schema()
-        result = self.request("chat", payload)
+        began = perf_counter()
+        try:
+            result = self.request("chat", payload)
+        except ModelError:
+            self.calls.append(dict(model=MODEL, status="request_failed",
+                                   elapsed_seconds=perf_counter() - began))
+            raise
         if not isinstance(result, dict) or result.get("model") != MODEL:
             raise ModelError("Unexpected Ollama identity")
-        self.calls.append({k: result.get(k) for k in ("model", "prompt_eval_count", "eval_count",
-                                                      "done_reason")})
+        self.calls.append(dict({k: result.get(k) for k in ("model", "prompt_eval_count", "eval_count",
+                                                           "done_reason", "total_duration", "load_duration")},
+                               elapsed_seconds=perf_counter() - began))
         if result.get("done") is not True or result.get("done_reason") == "length":
             raise ModelError("Incomplete generation")
         message = result.get("message")

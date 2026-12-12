@@ -2,9 +2,10 @@
 import csv
 import json
 from collections import defaultdict
-from decimal import Decimal as D
+from decimal import Decimal as D, InvalidOperation
 
 from ..agent.constraints import number, value
+from ..creative.clearance import copy_clearance
 from ..models import WorkedPlan
 from ..optimization import signed_options
 
@@ -23,7 +24,10 @@ def check(ok, code):
 def amount(v):
     check(type(v) in (float, int, D), "numeric")
     n = D(str(v))
-    check(n.is_finite() and n >= 0 and n == n.quantize(D(".01")), "numeric")
+    try:
+        check(n.is_finite() and n >= 0 and n == n.quantize(D(".01")), "numeric")
+    except InvalidOperation as exc:
+        raise Rejected("numeric") from exc
     return n
 
 
@@ -45,10 +49,31 @@ def validate(row, reg, rules):
         check(k[0] in a.scopes and k[1] in reg.ads and metric["primary"]["name"] == q.objective
               and metric["secondary"]["name"] == q.secondary_metric, "objective")
     for item in row["creative_recommendations_json"]:
-        check(item["ad_variant_id"] in reg.ads, "creative evidence")
+        ad = item["ad_variant_id"]
+        check(ad in reg.ads and ad in ids, "creative evidence")
+        check(all(isinstance(item.get(field), str) and item[field].strip()
+                  for field in ("element", "reference", "proposed_change")), "creative schema")
+        if item["element"] == "copy":
+            check(item["reference"] in (reg.ads[ad].ad_copy or ""), "creative evidence")
     for item in row["comparisons_json"]:
+        check(item.get("status") in {"analyzed", "proposed"}, "comparison status")
+        for field in ("arms", "varied", "held_fixed"):
+            check(isinstance(item.get(field), list) and
+                  all(isinstance(x, str) and x.strip() for x in item[field]), "comparison fields")
+        check(len(item["arms"]) >= 2 or item["status"] == "analyzed", "comparison arms")
         if item["status"] == "analyzed":
-            check(item["comparison_id"] in {r.record.comparison_id for r in a.comparisons}, "comparison")
+            members = [r for r in a.comparisons if r.record.comparison_id == item["comparison_id"]]
+            check(members and set(item["arms"]) == {r.record.arm_id for r in members}
+                  and all(r.reference.source_id in ids for r in members)
+                  and isinstance(item.get("finding"), str) and item["finding"].strip(), "comparison")
+        else:
+            check(item["comparison_id"] is None and isinstance(item.get("decision_rule"), str)
+                  and item["decision_rule"].strip(), "test design")
+            if "estimated_cost_usd" in item:
+                charge = amount(item["estimated_cost_usd"])
+                left = amount(item["available_for_test_usd"])
+                check(left == amount(row["unallocated_budget_usd"]) and
+                      item.get("fits_budget") is (charge <= left), "test budget")
     spend = defaultdict(D)
     plan = {}
     for item in row["allocations_json"]:
@@ -63,7 +88,10 @@ def validate(row, reg, rules):
         check(scope.case_id == q.case_id and scope.eligible == 1 and reg.ads[ad].ad_source == "campaign"
               and reg.ads[ad].campaign_id == q.campaign_id, "eligibility")
         check(scope.max_spend_usd is None or spend[s] <= scope.max_spend_usd, "scope cap")
-        check(ad != value(rules, "exclude") and ad == value(rules, "require", ad), "ad restriction")
+        check(all(ad != r.value for r in rules if r.kind == "exclude") and
+              all(ad == r.value for r in rules if r.kind == "require"), "ad restriction")
+        if value(rules, "creative_copy"):
+            check(copy_clearance(value(rules, "creative_copy"), reg.ads[ad]), "creative clearance")
         deliveries = [i for i, d in a.deliveries.items() if (d.record.scope_id, d.record.ad_id) == (s, ad)]
         check(deliveries and set(deliveries) <= ids, "evidence")
         result = a.metrics(deliveries)
@@ -137,24 +165,31 @@ def write_csv(path, rows):
                              if k.endswith("_json") else v for k, v in row.items()})
 
 
-def verify_csv(path, requests):
+def read_csv(path, requests):
     check(b"\r" not in path.read_bytes(), "LF")
     with path.open(encoding="utf8", newline="") as stream:
         reader = csv.DictReader(stream, strict=True)
         check(tuple(reader.fieldnames or ()) == HEADER, "schema")
-        found = []
+        found = {}
         for item in reader:
             for k in HEADER:
                 if k.endswith("_json"):
                     item[k] = json.loads(item[k], parse_constant=lambda _: check(False, "numeric"))
                     check(isinstance(item[k], list) and all(isinstance(x, dict) for x in item[k]), "schema")
             record = WorkedPlan.model_validate(item)
-            found.append(record.case_id)
-            check(record.case_id in requests and record.rationale.strip() and record.evidence_refs_json, "case")
+            check(record.case_id in requests and record.case_id not in found and
+                  record.rationale.strip() and record.evidence_refs_json, "case")
+            found[record.case_id] = record.model_dump()
+            found[record.case_id]["unallocated_budget_usd"] = record.unallocated_budget_usd
             check(len({key(x) for x in record.allocations_json}) == len(record.allocations_json), "duplicate")
             check(sum((amount(x["allocation_usd"]) for x in record.allocations_json), D(0)) +
                   amount(record.unallocated_budget_usd) == requests[record.case_id].budget_usd, "budget")
-        check(found == list(requests), "coverage")
+        check(list(found) == list(requests), "coverage")
+        return found
+
+
+def verify_csv(path, requests):
+    read_csv(path, requests)
 
 
 def compare_samples(rows, worked):

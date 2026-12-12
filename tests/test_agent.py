@@ -218,3 +218,100 @@ def test_geo_and_deadlines(tools, inspector_stub):
         assert len(test["alternatives"]) == 2
         assert test["feasible"] == any(x["fits_budget"] and x["fits_deadline"] and x["fits_inventory"]
                                        for x in test["alternatives"])
+
+
+@pytest.mark.parametrize(("case", "approved"), [("case_326", "ad_61"), ("case_599", "ad_58"),
+                                               ("case_572", "ad_131")])
+def test_copy_clearance(tools, inspector_stub, case, approved):
+    q = tools.scored[case]
+    row, trace = process(tools, q, inspector_stub, None)
+    assert trace["status"] == "accepted", trace
+    assert {a["ad_variant_id"] for a in row["allocations_json"]} == {approved}
+    assert any(c["reasons"] == ("copy does not satisfy placement approval",) for c in trace["candidates"])
+    assert any(x["source_id"] == approved for x in row["evidence_refs_json"])
+
+
+def test_crossing_caps_require_reallocation(request_row):
+    q = request_row.model_copy(update={"question":
+        "The shared cap covers ad_01 and ad_02 together. "
+        "The shared cap published and effective on 2026-04-01 is $40."})
+    scopes = {s: Mock(record=Mock(max_spend_usd=D(40))) for s in ("scope_01", "scope_02")}
+    scores = {("scope_01", "ad_01"): 10, ("scope_01", "ad_03"): 9, ("scope_02", "ad_02"): 8}
+    options = {k: Candidate(k, D(40), D(s), None, {}, ()) for k, s in scores.items()}
+    assert optimize(q, scopes, options, interpret(q, EMPTY)) == {
+        ("scope_01", "ad_03"): D(40), ("scope_02", "ad_02"): D(40)}
+
+
+def test_contradictory_signed_cap_holds(request_row):
+    q = request_row.model_copy(update={"question":
+        "The shared cap covers ad_01 and ad_02 together. "
+        "The shared cap published and effective on 2026-04-01 was $40. "
+        "The shared cap published and effective on 2026-04-01 is $80."})
+    rules = interpret(q, EMPTY)
+    assert any(r.kind == "shared_cap" and r.confidence == "unresolved" for r in rules)
+    assert optimize(q, {}, {}, rules) == {}
+
+
+def test_checkpoint_resume_after_interrupt(tools, inspector_stub, tmp_path, monkeypatch):
+    module = "marketing.agent.orchestrator.process"
+    subset = {k: tools.scored[k] for k in ("case_36", "case_54")}
+    with monkeypatch.context() as patch:
+        def interrupted(tools, q, inspector, client, native):
+            if q.case_id == "case_54":
+                raise KeyboardInterrupt
+            return process(tools, q, inspector, client, native)
+        patch.setattr(module, interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            run(tools, subset, tmp_path, None, inspector=inspector_stub, checkpoint="fixture")
+    first = json.loads((tmp_path / "checkpoint/case_36.json").read_text(encoding="utf8"))
+    stats = run(tools, subset, tmp_path, None, inspector=inspector_stub, checkpoint="fixture")
+    assert stats == {"processed": 2, "accepted": 2, "resumed": 1}
+    assert json.loads((tmp_path / "traces.jsonl").read_text(encoding="utf8").splitlines()[0]) == first["trace"]
+    with pytest.raises(ValueError, match="changed"):
+        run(tools, subset, tmp_path, None, inspector=inspector_stub, checkpoint="other")
+
+
+def test_unavailable_ollama(monkeypatch):
+    connection = Mock(side_effect=ConnectionRefusedError)
+    monkeypatch.setattr("marketing.agent.ollama_client.HTTPConnection", connection)
+    # Connection errors normally occur on request; the constructor also must fail closed.
+    with pytest.raises(ConnectionRefusedError):
+        Ollama()
+
+
+def test_explanation_failure_preserves_plan(tools, inspector_stub):
+    q = tools.scored["case_36"]
+    model = Mock(calls=[])
+    model.chat.side_effect = [EMPTY, ModelError("explanation unavailable")]
+    original, _ = process(tools, q, inspector_stub, None)
+    actual, trace = process(tools, q, inspector_stub, model)
+    assert trace["explanation_status"] == "unavailable"
+    assert actual == original
+
+
+@pytest.mark.parametrize(("case", "kind", "quotes"), [
+    ("case_145", "ad", ("air_monarch_iv",)),
+    ("case_442", "ad", ("ad_13", "ad_12", "bundle")),
+])
+def test_live_descriptions_preserve_signed_plan(tools, inspector_stub, case, kind, quotes):
+    q = tools.scored[case]
+    hints = [Hint(kind=kind, quote=quote, mandatory=True) for quote in quotes]
+    if case == "case_145":
+        hints.append(Hint(kind="geography", quote="california", mandatory=True))
+    model = Mock(calls=[])
+    model.chat.side_effect = [Reading(tools=[], constraints=hints), ModelError("unavailable")]
+    expected, _ = process(tools, q, inspector_stub, None)
+    actual, trace = process(tools, q, inspector_stub, model)
+    assert trace["status"] == "accepted", trace
+    assert actual["allocations_json"] == expected["allocations_json"]
+
+
+def test_validator_rejects_shared_cap(tools, inspector_stub):
+    q = tools.scored["case_82"]
+    reg = Registry(tools, Analysis(tools, q.case_id), inspector_stub)
+    reg.required()
+    row, _ = process(tools, q, inspector_stub, None)
+    rules = [r.model_copy(update={"value": "0"}) if r.kind == "shared_cap" else r
+             for r in interpret(q, EMPTY)]
+    with pytest.raises(Rejected, match="shared cap"):
+        validate(row, reg, rules)

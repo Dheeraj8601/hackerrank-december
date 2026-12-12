@@ -1,12 +1,16 @@
 import json
 from collections import Counter
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from time import perf_counter
 
 from ..analytics import Analysis
 from ..creative import Inspector
+from ..creative.clearance import copy_clearance
 from ..evaluation import Rejected, compare_samples, validate, verify_csv, write_csv
 from ..optimization import candidates, optimize, signed_options
 from .constraints import Reading, interpret, value
+from .ollama_client import DIGEST, MODEL, ModelError
 from .reasoning import explain, select
 from .tool_registry import Registry, comparisons
 
@@ -93,7 +97,8 @@ def build(reg, rules, client, trace):
         for ad in sorted({ad for _, ad in plan}):
             copy = reg.ads[ad].ad_copy
             if copy:
-                creative.append(dict(ad_variant_id=ad, element="copy", reference=copy.splitlines()[0],
+                approved = copy_clearance(value(rules, "creative_copy"), reg.ads[ad])
+                creative.append(dict(ad_variant_id=ad, element="copy", reference=approved or copy.splitlines()[0],
                                      proposed_change="Keep the recorded copy as the control. "
                                                      "The delivery measures the whole ad."))
     trace["candidates"] = [dict(key=k, cap=str(x.cap), score=str(x.score), reasons=x.reasons,
@@ -102,7 +107,12 @@ def build(reg, rules, client, trace):
     summary = dict(allocations=[dict(**placement(k), allocation_usd=float(v)) for k,v in plan.items()],
                    remaining=str(remaining), tools=reg.trace,
                    evidence=[(m["primary"], m["secondary"]["meets_limit"]) for m in metrics[:4]])
-    explanation = explain(client, q, summary) if client else None
+    explanation = None
+    if client:
+        try:
+            explanation = explain(client, q, summary)
+        except ModelError:
+            trace["explanation_status"] = "unavailable"
     trace["explanation"] = explanation.model_dump() if explanation else None
     trace["analysis"] = [dict(comparison_id=x["comparison_id"], supports_review=x["supports_funding"],
                               limitations=x["limitations"]) for x in reg.results.get("experiments", [])]
@@ -116,6 +126,7 @@ def build(reg, rules, client, trace):
 
 
 def process(tools, q, inspector, client, native=False):
+    began = perf_counter()
     trace = dict(case_id=q.case_id, mode="ollama" if client else "deterministic replay")
     start = len(client.calls) if client else 0
     try:
@@ -137,18 +148,53 @@ def process(tools, q, inspector, client, native=False):
                    evidence_refs_json=[dict(source_id=q.case_id, detail="Request budget and objective")],
                    rationale="Hold the entire budget. Case processing or validation failed. Review evidence before spending.")
     trace["calls"] = client.calls[start:] if client else []
+    trace["elapsed_seconds"] = perf_counter() - began
     return row, trace
 
 
-def run(tools, requests, directory, client, *, native=False, inspector=None):
+def save_checkpoint(path, payload):
+    with NamedTemporaryFile(dir=path.parent, delete=False, mode="w",
+                            encoding="utf8", newline="\n") as temp:
+        pending = Path(temp.name)
+        try:
+            json.dump(payload, temp, ensure_ascii=False, allow_nan=False)
+            temp.write("\n")
+            temp.close()
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def run(tools, requests, directory, client, *, native=False, inspector=None, checkpoint=None):
     directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True)
     inspector = inspector or Inspector()
     rows = []
     counts = Counter()
+    if checkpoint is not None:
+        saved = directory / "checkpoint"
+        saved.mkdir(exist_ok=True)
+        manifest = dict(signature=checkpoint, model=[MODEL, DIGEST] if client else None, native=native)
+        config = saved / "manifest.json"
+        if config.exists():
+            if json.loads(config.read_text(encoding="utf8")) != manifest:
+                raise ValueError("checkpoint code, dataset or inference configuration changed")
+        else:
+            save_checkpoint(config, manifest)
     with (directory / "traces.jsonl").open("w", encoding="utf8", newline="\n") as stream:
         for q in requests.values():
-            row, trace = process(tools, q, inspector, client, native)
+            path = saved / (q.case_id + ".json") if checkpoint is not None else None
+            if path and path.exists():
+                record = json.loads(path.read_text(encoding="utf8"))
+                row, trace = record["row"], record["trace"]
+                if row["case_id"] != q.case_id or trace["case_id"] != q.case_id:
+                    raise ValueError("checkpoint case identity mismatch")
+                counts["resumed"] += 1
+            else:
+                row, trace = process(tools, q, inspector, client, native)
+                # Retry transient case failures on a later invocation.
+                if path and trace["status"] != "fallback":
+                    save_checkpoint(path, dict(row=row, trace=trace))
             rows.append(row)
             counts[trace["status"]] += 1
             if "rejection" in trace:

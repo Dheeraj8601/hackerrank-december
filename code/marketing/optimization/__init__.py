@@ -7,6 +7,7 @@ import re
 
 from ..agent.constraints import number, value
 from ..analytics import latest
+from ..creative.clearance import copy_clearance
 
 CENT = D(".01")
 
@@ -27,6 +28,8 @@ def candidates(analysis, rules):
     for i, entry in analysis.deliveries.items():
         grouped[entry.record.scope_id, entry.record.ad_id].append(i)
     result = {}
+    copy_required = value(rules, "creative_copy")
+    ads = analysis.ads if copy_required else {}
     for key, ids in sorted(grouped.items()):
         scope, ad = key
         market = analysis.scopes[scope].record
@@ -64,6 +67,8 @@ def candidates(analysis, rules):
             fixed = q.budget_usd
         if not market.eligible:
             reasons.append("ineligible scope")
+        if copy_required and (ad not in ads or not copy_clearance(copy_required, ads[ad])):
+            reasons.append("copy does not satisfy placement approval")
         if any(scope not in r.value.split(",") for r in rules if r.kind == "scope_filter"):
             reasons.append("scope restriction")
         if value(rules, "misroutes"):
@@ -72,7 +77,8 @@ def candidates(analysis, rules):
                                 and x.record.metric == "live_mode_misrouting_rate"])
                 if not audit or audit.record.numerator != 0 or not audit.record.denominator:
                     reasons.append("missing or failed routing audit")
-        if value(rules, "exclude") == ad or value(rules, "require", ad) != ad:
+        if any(r.value == ad for r in rules if r.kind == "exclude") or any(
+                r.value != ad for r in rules if r.kind == "require"):
             reasons.append("ad restriction")
         if cap <= 0 or (fixed is not None and (fixed <= 0 or fixed > cap)):
             reasons.append("insufficient clearance")
@@ -83,13 +89,15 @@ def candidates(analysis, rules):
                 reasons.append("missing positive settled evidence")
             if count is None or count < number(rules, "min_count"):
                 reasons.append("insufficient confirmed outcomes")
-            if value(rules, "max_cpo") and count and spend / count > number(rules, "max_cpo"):
+            if count and spend and any(spend / count > D(r.value) for r in rules if r.kind == "max_cpo"):
                 reasons.append("cost ceiling")
         score = D(count)/spend if count and spend else D(0)
         if q.objective == "net_value":
             net = report["primary"]["value"]
-            if net is None or net <= 0:
-                reasons.append("missing or nonpositive contribution")
+            if net is None:
+                reasons.append("missing financial terms or settled inputs")
+            elif net <= 0:
+                reasons.append("nonpositive net value")
             else:
                 score = net / (inputs["reservation"] or spend)
         if any(r.mandatory and r.confidence == "unresolved" for r in rules):
@@ -127,40 +135,58 @@ def passes_offer(q, offer, rules):
 
 
 def optimize(q, scopes, options, rules):
+    if any(r.mandatory and r.confidence == "unresolved" for r in rules):
+        return {}
     budget = min(q.budget_usd - number(rules, "reserve"), number(rules, "max_spend", q.budget_usd))
+    budget = budget.quantize(CENT, rounding=ROUND_DOWN)
     available = [x for x in options.values() if not x.reasons]
     plans = []
     def consider(plan, score):
         cost = sum(plan.values(), D(0))
+        if value(rules, "full") and cost != q.budget_usd:
+            return
+        if sum(p for (_, ad), p in plan.items() if ad in shared) > shared_cap:
+            return
         if cost <= budget and cost >= number(rules, "min_spend") and score > 0:
             plans.append((score, -cost, plan))
+
+    shared = set(value(rules, "shared_ads", "").split(","))
+    shared_cap = number(rules, "shared_cap", budget).quantize(CENT, rounding=ROUND_DOWN)
     if value(rules, "bundle"):
         for offer in signed_options(q, scopes, rules):
-            if passes_offer(q, offer, rules) and all(
-                    k in options and not options[k].reasons and p <= options[k].cap for k, p, *_ in offer):
+            scope_spend = defaultdict(D)
+            for (scope, _), price, *_ in offer:
+                scope_spend[scope] += price
+            if (len({k for k, *_ in offer}) == len(offer) and
+                    all(scopes[s].record.max_spend_usd is None or p <= scopes[s].record.max_spend_usd
+                        for s, p in scope_spend.items()) and passes_offer(q, offer, rules) and all(
+                        k in options and not options[k].reasons and p <= options[k].cap for k, p, *_ in offer)):
                 consider({k: p for k, p, *_ in offer}, sum(x[2] for x in offer))
     elif value(rules, "single") or any(x.fixed is not None for x in options.values()):
         for x in available:
             if x.fixed is None and any(c.fixed is not None for c in options.values()):
                 continue
             price = x.fixed if x.fixed is not None else min(x.cap, budget)
+            if x.fixed is None and x.key[1] in shared:
+                price = min(price, shared_cap)
             score = price * x.score
             if q.objective == "max_confirmed_outcomes":
                 data = x.metrics["primary"]["inputs"]
                 score = price * data["outcomes"] // data["spend"]
             consider({x.key: price}, score)
     else:
+        if value(rules, "shared_ads"):
+            minimum = q.budget_usd if value(rules, "full") else number(rules, "min_spend")
+            plan = shared_plan(scopes, available, budget, shared, shared_cap, minimum)
+            consider(plan, sum(options[k].score * v for k, v in plan.items()))
+            return max(plans, key=lambda p: p[:2])[2] if plans else {}
         remaining = budget
-        shared = value(rules, "shared_ads", "").split(",")
-        shared_room = number(rules, "shared_cap", budget)
         room = {s: x.record.max_spend_usd for s, x in scopes.items()}
         plan = {}
         for x in sorted(available, key=lambda x: (-x.score, x.key)):
             s = x.key[0]
             amount = min(remaining, x.cap, room[s] if room[s] is not None else budget)
-            if x.key[1] in shared:
-                amount = min(amount, shared_room)
-                shared_room -= amount
+            amount = amount.quantize(CENT, rounding=ROUND_DOWN)
             if amount > 0:
                 plan[x.key] = amount
                 remaining -= amount
@@ -168,3 +194,75 @@ def optimize(q, scopes, options, rules):
                     room[s] -= amount
         consider(plan, sum(options[k].score*v for k, v in plan.items()))
     return max(plans, key=lambda p: p[:2])[2] if plans else {}
+
+
+@dataclass
+class Edge:
+    destination: str
+    room: D
+    cost: D
+    reverse: int
+
+
+def shared_plan(scopes, available, budget, shared, shared_cap, minimum):
+    """Send spend through scope and shared-group limits as a min-cost flow."""
+    if budget <= 0:
+        return {}
+    graph = defaultdict(list)
+
+    def link(start, end, room, cost=D(0)):
+        edge = Edge(end, room, cost, len(graph[end]))
+        graph[end].append(Edge(start, D(0), -cost, len(graph[start])))
+        graph[start].append(edge)
+        return edge
+
+    link("shared", "sink", max(D(0), shared_cap))
+    link("unshared", "sink", budget)
+    for scope in sorted({x.key[0] for x in available}):
+        cap = scopes[scope].record.max_spend_usd
+        link("source", scope, budget if cap is None else cap.quantize(CENT, rounding=ROUND_DOWN))
+    placements = {}
+    for x in sorted(available, key=lambda x: (-x.score, x.key)):
+        group = "shared" if x.key[1] in shared else "unshared"
+        placements[x.key] = (x.cap, link(x.key[0], group, x.cap, -x.score))
+
+    remaining = budget
+    while remaining > 0:
+        # Residual paths can move earlier spend between competing scope/group edges.
+        distance, predecessor = {"source": D(0)}, {}
+        for _ in range(len(graph) - 1):
+            changed = False
+            for start, edges in graph.items():
+                if start not in distance or start == "sink":
+                    continue
+                for edge in edges:
+                    end = edge.destination
+                    if edge.room <= 0 or end == "source":
+                        continue
+                    cost = distance[start] + edge.cost
+                    if end not in distance or cost < distance[end]:
+                        distance[end] = cost
+                        predecessor[end] = edge
+                        changed = True
+            if not changed:
+                break
+        if "sink" not in distance:
+            break
+        required = minimum - (budget - remaining)
+        if distance["sink"] > 0 and required <= 0:
+            break
+        path = []
+        node = "sink"
+        while node != "source":
+            edge = predecessor[node]
+            reverse = graph[node][edge.reverse]
+            path.append((edge, reverse))
+            node = reverse.destination
+        increment = min(remaining, *(edge.room for edge, _ in path))
+        if distance["sink"] > 0:
+            increment = min(increment, required)
+        for edge, reverse in path:
+            edge.room -= increment
+            reverse.room += increment
+        remaining -= increment
+    return {key: cap - edge.room for key, (cap, edge) in placements.items() if edge.room < cap}

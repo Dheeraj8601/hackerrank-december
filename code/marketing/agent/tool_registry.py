@@ -16,7 +16,8 @@ class Registry:
         self.refs = {self.case: self.a.source, self.a.request.campaign_id: self.a.brief.record.path}
         self.add([*analysis.scopes.values(), *analysis.deliveries.values(), *analysis.outcomes,
                   *analysis.secondary, *analysis.limits, *analysis.comparisons])
-        self.ads = {x.record.ad_id: x.record for x in self.add(tools.get_creative_details(self.case))}
+        self.add(tools.get_creative_details(self.case))
+        self.ads = analysis.ads
         self.results = {}
 
     def add(self, items):

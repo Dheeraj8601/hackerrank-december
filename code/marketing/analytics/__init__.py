@@ -66,6 +66,7 @@ class Analysis:
         self.brief = tools.get_client_brief(self.request.campaign_id)
         self.scopes = {x.record.scope_id: x for x in tools.get_case_scope(case_id)}
         self.deliveries = {x.record.delivery_id: x for x in tools.get_delivery_performance(case_id)}
+        self.ads = {x.record.ad_id: x.record for x in tools.get_creative_details(case_id)}
         self.limits = tools.get_case_ad_limits(case_id)
         self.outcomes = tools.get_outcome_reports(case_id)
         self.secondary = tools.get_secondary_metric_reports(case_id)

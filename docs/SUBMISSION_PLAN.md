@@ -1,5 +1,7 @@
 # Release checklist for later phases
 
+Phase 4 output stays under `.runs/phase4/`. The [local evaluation](EVALUATION_RESULTS.md) and [live results](LIVE_AGENT_EVALUATION.md) identify outstanding checks before the final generating run. Before packaging, complete the full live run and review the flagged creative, comparison and evidence cases. Preserve its matched decisions, traces, verdicts and token usage together. Export this Codex session after it closes.
+
 Phase 3 includes main.py and marketing/agent, marketing/optimization and marketing/evaluation. The [intermediate runner](AGENT_ARCHITECTURE.md) writes to .runs/. Exclude this development directory and replay traces. Capture real scored traces, usage and verdicts from the final generating run. Keep closed Codex exports separate from runtime traces.
 
 Phase 2 adds marketing/creative, marketing/analytics and marketing/experiments under code/. Include these sources and the updated requirements.txt. Reinstall OpenCV headless from the manifest on the reproduction machine. Keep decoded frames, inspection caches and installed binaries outside the ZIP. Document any optional Tesseract executable and language packs used for a scored run.
