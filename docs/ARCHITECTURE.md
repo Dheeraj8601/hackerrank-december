@@ -1,8 +1,12 @@
 # Proposed Python design
 
+## Phase 3 implementation
+
+The [agent workflow](AGENT_ARCHITECTURE.md) binds Phase 1 retrieval and Phase 2 analysis to a local Ollama client, optimizer, independent allocation checks and intermediate writer. See [decision rules](DECISION_ENGINE.md) and [validation](OUTPUT_VALIDATION.md).
+
 ## Phase 2 implementation
 
-The implemented package uses marketing.tools.Tools for read-only retrieval and typed CSV rows. marketing.creative.Inspector caches local measurements in memory. marketing.analytics.Analysis supplies case-specific observations to marketing.experiments.analyze and marketing.analytics.markets.markets. OpenCV handles video without a separate FFmpeg command. Tesseract remains optional. These components run without an LLM. The controller, allocation engine and final evaluator remain future work.
+The implemented package uses marketing.tools.Tools for read-only retrieval and typed CSV rows. marketing.creative.Inspector caches local measurements in memory. marketing.analytics.Analysis supplies case-specific observations to marketing.experiments.analyze and marketing.analytics.markets.markets. OpenCV handles video without a separate FFmpeg command. Tesseract remains optional. These components run without an LLM. The final evaluator reports remain future work.
 
 The following target design covers all phases under code/. The only model allowed anywhere in the solution is local Ollama llama3.2:latest.
 

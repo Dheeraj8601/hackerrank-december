@@ -1,12 +1,14 @@
 # Release checklist for later phases
 
+Phase 3 includes main.py and marketing/agent, marketing/optimization and marketing/evaluation. The [intermediate runner](AGENT_ARCHITECTURE.md) writes to .runs/. Exclude this development directory and replay traces. Capture real scored traces, usage and verdicts from the final generating run. Keep closed Codex exports separate from runtime traces.
+
 Phase 2 adds marketing/creative, marketing/analytics and marketing/experiments under code/. Include these sources and the updated requirements.txt. Reinstall OpenCV headless from the manifest on the reproduction machine. Keep decoded frames, inspection caches and installed binaries outside the ZIP. Document any optional Tesseract executable and language packs used for a scored run.
 
 No submission artifacts are produced by Phase 1. Follow [SUBMISSION.md](../SUBMISSION.md) and [trace instructions](../agent_trace_instructions.md). Prepare exactly three uploads at repository root.
 
 ## code.zip
 
-Stage the contents of code/ in a fresh submission-stage/ with main.py directly at archive root. Include marketing/, runtime and evaluator code, prompts, configuration templates, dependencies, README with setup and one reproduction command, scored runtime traces, evaluation/evaluation.md with a reasoned verdict for every scored case and evaluation/usage_report.md for the generating run. Report model, provider, calls, input/output tokens, totals, cost assumptions and per-request averages. Explain comparison handling, evaluation and nondeterminism. Current entry points and reports are still placeholders.
+Stage the contents of code/ in a fresh submission-stage/ with main.py directly at archive root. Include marketing/, runtime and evaluator code, prompts, configuration templates, dependencies, README with setup and one reproduction command, scored runtime traces, evaluation/evaluation.md with a reasoned verdict for every scored case and evaluation/usage_report.md for the generating run. Report model, provider, calls, input/output tokens, totals, cost assumptions and per-request averages. Explain comparison handling, evaluation and nondeterminism. Final reports are still pending.
 
 Exclude dataset/, data corpus, local environments, installed dependencies, node_modules, caches, build output, editor files, Git metadata, secrets and generated or nested archives. Archive the clean staging contents. List and test the ZIP, extract to a clean directory and reproduce with external kickoff inputs.
 
