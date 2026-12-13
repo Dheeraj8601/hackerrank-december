@@ -8,6 +8,10 @@ COPY_REQUIREMENTS = {
         ("open on the calendar",), ("checklist", "preview")),
     "first sandbox publish walkthrough copy": (
         ("sandbox exercise", "from draft to published"), ()),
+    "cost and capacity sizing guide message": (
+        ("sizing your next ai deployment", "download the nvidia dgx guide", "cost and capacity"), ()),
+    "ai factory build and infrastructure guide message": (
+        ("planning an ai factory", "read the nvidia dgx guide", "systems and infrastructure choices"), ()),
 }
 
 

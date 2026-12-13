@@ -221,7 +221,8 @@ def test_geo_and_deadlines(tools, inspector_stub):
 
 
 @pytest.mark.parametrize(("case", "approved"), [("case_326", "ad_61"), ("case_599", "ad_58"),
-                                               ("case_572", "ad_131")])
+                                               ("case_572", "ad_131"), ("case_267", "ad_47"),
+                                               ("case_276", "ad_46")])
 def test_copy_clearance(tools, inspector_stub, case, approved):
     q = tools.scored[case]
     row, trace = process(tools, q, inspector_stub, None)
@@ -229,6 +230,55 @@ def test_copy_clearance(tools, inspector_stub, case, approved):
     assert {a["ad_variant_id"] for a in row["allocations_json"]} == {approved}
     assert any(c["reasons"] == ("copy does not satisfy placement approval",) for c in trace["candidates"])
     assert any(x["source_id"] == approved for x in row["evidence_refs_json"])
+
+
+@pytest.mark.parametrize(("case", "ad", "cue"), [
+    ("case_126", "ad_199", "original group chat"),
+    ("case_127", "ad_196", "Same phones"),
+    ("case_228", "ad_198", "This week schedule"),
+    ("case_249", "ad_192", "Order ahead in the app"),
+    ("case_304", "ad_124", "QuietComfort Headphones"),
+    ("case_376", "ad_205", "AU BECS Direct Debit"),
+    ("case_394", "ad_193", "Pickup selector"),
+    ("case_456", "ad_194", "Quick Share label"),
+    ("case_612", "ad_197", "for 4 lines"),
+])
+def test_release_creative_proof(tools, inspector_stub, case, ad, cue):
+    row, trace = process(tools, tools.scored[case], inspector_stub, None)
+    assert trace["status"] == "accepted", trace
+    assert [item["ad_variant_id"] for item in row["allocations_json"]] == [ad]
+    assert cue in row["creative_recommendations_json"][0]["reference"]
+
+
+def test_live_result_rebuild_preserves_provenance(tools, inspector_stub):
+    q = tools.scored["case_37"]
+    old = {"case_id": q.case_id, "reading": {"tools": ["creative"], "constraints": []},
+           "explanation": {"focus": "efficiency", "caveat": "historical", "evidence": "outcome"},
+           "calls": [{"model": MODEL}], "elapsed_seconds": 42}
+    row, trace = process(tools, q, inspector_stub, None, previous=old)
+    assert row["case_id"] == q.case_id
+    assert trace["mode"] == "ollama" and trace["calls"] == old["calls"]
+    assert trace["inference_case_seconds"] == 42 and "creative" in trace["tools"]
+
+
+@pytest.mark.parametrize(("case", "descriptions"), [
+    ("case_38", ("stock", "cancellation")),
+    ("case_41", ("edit",)),
+    ("case_43", ("commit", "proven", "unproven", "Fold8")),
+    ("case_44", ("ad_50", "ad_51")),
+    ("case_47", ("single",)),
+    ("case_60", ("invalid campaign-code rate",)),
+    ("case_70", ("commit", "proven", "unproven", "option")),
+])
+def test_live_ad_descriptions_preserve_deterministic_limits(tools, inspector_stub, case, descriptions):
+    q = tools.scored[case]
+    old = {"case_id": case, "reading": {"tools": [], "constraints": [
+        {"kind": "ad", "quote": quote, "mandatory": True} for quote in descriptions]},
+        "calls": [], "elapsed_seconds": 1}
+    baseline, _ = process(tools, q, inspector_stub, None)
+    row, trace = process(tools, q, inspector_stub, None, previous=old)
+    assert trace["status"] == "accepted", trace
+    assert row["allocations_json"] == baseline["allocations_json"]
 
 
 def test_crossing_caps_require_reallocation(request_row):

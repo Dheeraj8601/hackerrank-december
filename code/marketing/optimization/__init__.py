@@ -8,6 +8,7 @@ import re
 from ..agent.constraints import number, value
 from ..analytics import latest
 from ..creative.clearance import copy_clearance
+from ..creative.verified import creative_proof
 
 CENT = D(".01")
 
@@ -20,6 +21,7 @@ class Candidate:
     fixed: D | None
     metrics: dict
     reasons: tuple
+    creative_reference: str | None = None
 
 
 def candidates(analysis, rules):
@@ -29,6 +31,7 @@ def candidates(analysis, rules):
         grouped[entry.record.scope_id, entry.record.ad_id].append(i)
     result = {}
     copy_required = value(rules, "creative_copy")
+    asset_required = value(rules, "creative_asset")
     ads = analysis.ads if copy_required else {}
     for key, ids in sorted(grouped.items()):
         scope, ad = key
@@ -40,6 +43,7 @@ def candidates(analysis, rules):
         limits = [x.record for x in report["limits"]]
         reasons = []
         fixed = None
+        handoff = None
         if limits:
             recent = max((r.effective_on, r.reported_on) for r in limits)
             active = [r for r in limits if (r.effective_on, r.reported_on) == recent]
@@ -54,7 +58,7 @@ def candidates(analysis, rules):
                 if "Signed indivisible booking" in r.reason:
                     fixed = r.max_spend_usd
                 if "Signed trafficking handoff" in r.reason:
-                    reasons.append("served creative approval needs verification")
+                    handoff = r
             if len(active) > 1:
                 reasons.append("conflicting limits")
         if inputs["reservation"] is not None:
@@ -69,6 +73,9 @@ def candidates(analysis, rules):
             reasons.append("ineligible scope")
         if copy_required and (ad not in ads or not copy_clearance(copy_required, ads[ad])):
             reasons.append("copy does not satisfy placement approval")
+        proof = creative_proof(analysis, asset_required, handoff, ad, ids) if asset_required or handoff else None
+        if not proof and (asset_required or handoff):
+            reasons.append("served creative approval needs verification")
         if any(scope not in r.value.split(",") for r in rules if r.kind == "scope_filter"):
             reasons.append("scope restriction")
         if value(rules, "misroutes"):
@@ -103,7 +110,7 @@ def candidates(analysis, rules):
         if any(r.mandatory and r.confidence == "unresolved" for r in rules):
             reasons.append("unresolved mandatory restriction")
         result[key] = Candidate(key, cap.quantize(CENT, rounding=ROUND_DOWN), score,
-                                fixed, report, tuple(reasons))
+                                fixed, report, tuple(reasons), proof)
     return result
 
 

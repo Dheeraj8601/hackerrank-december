@@ -6,6 +6,7 @@ from decimal import Decimal as D, InvalidOperation
 
 from ..agent.constraints import number, value
 from ..creative.clearance import copy_clearance
+from ..creative.verified import creative_proof
 from ..models import WorkedPlan
 from ..optimization import signed_options
 
@@ -104,16 +105,27 @@ def validate(row, reg, rules):
                 check(audit.numerator == 0 and audit.denominator, "routing")
         data = result["primary"]["inputs"]
         limits = [x.record for x in a.limits if x.record.scope_id == s and x.record.ad_id == ad]
+        handoff = None
         if limits:
             limits.sort(key=lambda x: (x.effective_on, x.reported_on), reverse=True)
             limit = limits[0]
             check(limit.max_spend_usd is None or price <= limit.max_spend_usd, "ad cap")
-            check("Signed trafficking handoff" not in limit.reason, "creative clearance")
+            if "Signed trafficking handoff" in limit.reason:
+                handoff = limit
             if "Signed indivisible booking" in limit.reason:
                 check(price == limit.max_spend_usd and len(row["allocations_json"]) == 1, "fixed")
             if limit.remaining_capacity is not None:
                 check(data["outcomes"] and price * data["outcomes"] <= limit.remaining_capacity * data["spend"],
                       "capacity")
+        asset = value(rules, "creative_asset")
+        if handoff or asset:
+            proof = creative_proof(a, asset, handoff, ad, deliveries)
+            check(proof and any(item["ad_variant_id"] == ad and item["element"] == "approved video cue"
+                                and proof in item["reference"] for item in row["creative_recommendations_json"]),
+                  "creative clearance")
+            if handoff:
+                check(all(x.record.segment_report_id in ids for x in a.segments
+                          if x.record.delivery_id in deliveries), "served window citation")
         if value(rules, "bundle"):
             continue
         check(data["outcomes"] and data["spend"] and data["outcomes"] >= number(rules, "min_count"),

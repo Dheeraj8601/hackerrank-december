@@ -72,6 +72,8 @@ class Analysis:
         self.secondary = tools.get_secondary_metric_reports(case_id)
         self.comparisons = tools.get_ab_comparisons(case_id)
         self.source = "marketing_requests.csv" if case_id in tools.scored else "sample_marketing_requests.csv"
+        self.segments = tools.get_video_segments(case_id)
+        self.media_digest = tools.media_digest
 
     def metrics(self, ids):
         q = self.request

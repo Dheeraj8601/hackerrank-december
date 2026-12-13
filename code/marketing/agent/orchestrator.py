@@ -9,7 +9,7 @@ from ..creative import Inspector
 from ..creative.clearance import copy_clearance
 from ..evaluation import Rejected, compare_samples, validate, verify_csv, write_csv
 from ..optimization import candidates, optimize, signed_options
-from .constraints import Reading, interpret, value
+from .constraints import Explanation, Reading, interpret, value
 from .ollama_client import DIGEST, MODEL, ModelError
 from .reasoning import explain, select
 from .tool_registry import Registry, comparisons
@@ -78,7 +78,7 @@ def reason(q, plan, options, remaining, explanation):
     return f"{reason} subject to {q.secondary_metric} {q.secondary_operator} {q.secondary_limit_pct}%. {facts} {caveat}{balance}"
 
 
-def build(reg, rules, client, trace):
+def build(reg, rules, client, trace, previous=None):
     a = reg.a
     q = a.request
     reg.required()
@@ -95,6 +95,12 @@ def build(reg, rules, client, trace):
     creative = []
     if "creative" in reg.results:
         for ad in sorted({ad for _, ad in plan}):
+            proof = [options[key].creative_reference for key in plan
+                     if key[1] == ad and options[key].creative_reference]
+            if proof:
+                creative.append(dict(ad_variant_id=ad, element="approved video cue", reference=" | ".join(proof),
+                                     proposed_change="Keep the verified cue, recorded caption and CTA. Use the served bounds where given."))
+                continue
             copy = reg.ads[ad].ad_copy
             if copy:
                 approved = copy_clearance(value(rules, "creative_copy"), reg.ads[ad])
@@ -102,13 +108,19 @@ def build(reg, rules, client, trace):
                                      proposed_change="Keep the recorded copy as the control. "
                                                      "The delivery measures the whole ad."))
     trace["candidates"] = [dict(key=k, cap=str(x.cap), score=str(x.score), reasons=x.reasons,
-                                quality=x.metrics["quality"], deliveries=x.metrics["delivery_ids"])
+                                quality=x.metrics["quality"], deliveries=x.metrics["delivery_ids"],
+                                **({"creative_reference": x.creative_reference} if x.creative_reference else {}))
                            for k, x in options.items()]
     summary = dict(allocations=[dict(**placement(k), allocation_usd=float(v)) for k,v in plan.items()],
                    remaining=str(remaining), tools=reg.trace,
                    evidence=[(m["primary"], m["secondary"]["meets_limit"]) for m in metrics[:4]])
     explanation = None
-    if client:
+    if previous is not None:
+        if previous.get("explanation_status") == "unavailable":
+            trace["explanation_status"] = "unavailable"
+        elif previous.get("explanation") is not None:
+            explanation = Explanation.model_validate(previous["explanation"], strict=True)
+    elif client:
         try:
             explanation = explain(client, q, summary)
         except ModelError:
@@ -125,19 +137,26 @@ def build(reg, rules, client, trace):
     return row
 
 
-def process(tools, q, inspector, client, native=False):
+def process(tools, q, inspector, client, native=False, *, previous=None):
     began = perf_counter()
-    trace = dict(case_id=q.case_id, mode="ollama" if client else "deterministic replay")
+    trace = dict(case_id=q.case_id, mode="ollama" if client or previous else "deterministic replay")
     start = len(client.calls) if client else 0
     try:
         reg = Registry(tools, Analysis(tools, q.case_id), inspector)
         trace.update(tools=reg.trace, references=reg.refs, objective=q.objective, campaign=q.campaign_id,
                      client=sorted({ad.brand for ad in reg.ads.values()}))
-        reading = select(client, q, reg, native) if client else Reading(tools=[], constraints=[])
+        if previous is not None:
+            if previous["case_id"] != q.case_id:
+                raise ValueError("cached reading case mismatch")
+            reading = Reading.model_validate(previous["reading"], strict=True)
+            for name in reading.tools:
+                reg.run(name, {})
+        else:
+            reading = select(client, q, reg, native) if client else Reading(tools=[], constraints=[])
         trace["reading"] = reading.model_dump()
         rules = interpret(q, reading, reg.a.scopes, reg.a.brief.record.text)
         trace["rules"] = [r.model_dump() for r in rules]
-        row = build(reg, rules, client, trace)
+        row = build(reg, rules, client, trace, previous)
         trace["status"] = "accepted" if row["allocations_json"] else "insufficient"
     except Exception as exc:
         trace.update(status="fallback", error=type(exc).__name__)
@@ -147,7 +166,9 @@ def process(tools, q, inspector, client, native=False):
                    decision_metrics_json=[], creative_recommendations_json=[], comparisons_json=[],
                    evidence_refs_json=[dict(source_id=q.case_id, detail="Request budget and objective")],
                    rationale="Hold the entire budget. Case processing or validation failed. Review evidence before spending.")
-    trace["calls"] = client.calls[start:] if client else []
+    trace["calls"] = previous["calls"] if previous else client.calls[start:] if client else []
+    if previous:
+        trace["inference_case_seconds"] = previous.get("inference_case_seconds", previous["elapsed_seconds"])
     trace["elapsed_seconds"] = perf_counter() - began
     return row, trace
 

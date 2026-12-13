@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from ..creative.clearance import COPY_REQUIREMENTS
+from ..creative.verified import ASSET_CUES
 
 
 class Strict(BaseModel):
@@ -96,6 +97,8 @@ def interpret(q, reading, scopes=None, brief=""):
         requirement = match[0].casefold().removeprefix("placement approval requires the shipped creative to use ")
         if requirement in COPY_REQUIREMENTS:
             add("creative_copy", match[0], requirement, "approval")
+        elif requirement in ASSET_CUES:
+            add("creative_asset", match[0], requirement, "approval")
         else:
             add("creative", match[0], None, "approval")
     for kind in ("min_spend", "max_spend", "reserve", "require", "max_cpo"):
@@ -115,11 +118,19 @@ def interpret(q, reading, scopes=None, brief=""):
                 continue
             raise ValueError("unanchored language constraint")
         if any(r.quote == quote for r in rules) or any(
-                hint.kind == "creative" and r.kind == "creative_copy" and quote in r.quote for r in rules):
+                hint.kind == "creative" and r.kind in {"creative_copy", "creative_asset"} and quote in r.quote
+                for r in rules):
             continue
         if hint.kind == "ad" and value(rules, "bundle") and re.fullmatch(r"ad_\d+|bundle", quote, re.I):
             add("booking_context", quote, "fixed offer reference", "text", False)
             continue
+        if hint.kind == "ad" and re.fullmatch(r"ad_\d+", quote, re.I):
+            signed = re.search(r"signed contribution terms published and effective on ([\d-]+)(?:(?!\.\s).)+",
+                               q.question, re.I)
+            if signed and date.fromisoformat(signed[1]) <= q.as_of and re.search(
+                    r"\$[\d.]+(?: per qualifying unit)? for " + re.escape(quote) + r"\b", signed[0], re.I):
+                add("pricing_context", quote, "signed contribution reference", "text", False)
+                continue
         # A lone adjective copied from qualification prose cannot identify an ad.
         if hint.kind == "ad" and re.fullmatch(r"[A-Za-z]+(?:[- ]+[A-Za-z]+)*", quote):
             vocabulary = set(re.findall("[a-z]+", (brief + " " + q.success_event).lower()))
@@ -127,6 +138,10 @@ def interpret(q, reading, scopes=None, brief=""):
             if words <= vocabulary and not words & {"exclude", "only", "must", "never", "without"}:
                 add("qualification_context", quote, q.success_event, "event", False)
                 continue
+        if hint.kind == "ad" and not re.search(
+                r"\bad_\d+\b|\b(?:only|must|never|without|restrict\w*|require\w*|exclud\w*)\b", quote, re.I):
+            add("ad_context", quote, "description without an ad restriction", "text", False)
+            continue
         if hint.kind in ("geography", "channel", "audience") and scopes:
             fields = {"geography": ("region", "country"), "channel": ("channel", "platform"),
                       "audience": ("audience",)}[hint.kind]

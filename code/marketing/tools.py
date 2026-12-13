@@ -1,6 +1,7 @@
 """Case-scoped evidence retrieval. No ranking or inference."""
 from collections import defaultdict
 from datetime import date
+from hashlib import file_digest
 from pathlib import Path
 
 from . import models as m
@@ -24,7 +25,8 @@ def require(mapping, key):
 
 class Tools:
     def __init__(self, root=Path(__file__).resolve().parents[2] / "dataset"):
-        root = Path(root)
+        self.root = root = Path(root).resolve()
+        self.media_hashes = {}
         self.scored = read_csv(root / "marketing_requests.csv")
         self.samples = read_csv(root / "sample_marketing_requests.csv")
         self.worked = read_csv(root / "sample_output.csv", m.WorkedPlan)
@@ -39,6 +41,16 @@ class Tools:
         self.media = {p: inspect_asset(root, p) for p in sorted(paths)}
         self.unreferenced = {p.relative_to(root).as_posix() for p in (root / "media").rglob("*")
                              if p.is_file()} - paths
+
+    def media_digest(self, source):
+        if source not in self.media_hashes:
+            path = (self.root / source).resolve()
+            digest = None
+            if path.is_relative_to(self.root / "media") and path.is_file():
+                with path.open("rb") as stream:
+                    digest = file_digest(stream, "sha256").hexdigest()
+            self.media_hashes[source] = digest
+        return self.media_hashes[source]
 
     def _validate_and_index(self):
         for request in self.requests.values():

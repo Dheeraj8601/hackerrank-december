@@ -95,8 +95,8 @@ def load_traces(path, requests):
     return traces
 
 
-def evaluate(tools, requests, directory):
-    rows = read_csv(directory / "decisions.csv", requests)
+def evaluate(tools, requests, directory, output=None):
+    rows = read_csv(output or directory / "decisions.csv", requests)
     traces = load_traces(directory / "traces.jsonl", requests)
     result = {}
     for case, row in rows.items():
@@ -113,10 +113,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
     parser.add_argument("--samples", action="store_true")
+    parser.add_argument("--dataset", type=Path)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    tools = Tools()
+    tools = Tools(args.dataset) if args.dataset else Tools()
     requests = tools.samples if args.samples else tools.scored
-    results = evaluate(tools, requests, args.directory)
+    results = evaluate(tools, requests, args.directory, args.output)
     traces = load_traces(args.directory / "traces.jsonl", requests)
     report = "# Local evaluation\n\n"
     for case, (status, reason) in results.items():
