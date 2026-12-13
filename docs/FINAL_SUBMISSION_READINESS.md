@@ -1,6 +1,6 @@
 # Phase 5 submission readiness
 
-**Not submission-ready.** The CSV and code archive passed reproduction and local validation. The transcript archive contains two genuine closed Codex sessions. The current Phase 5 session is still active, so its complete rollout could not be included in this build. The challenge asks that it be collected after closure. This is the packaging blocker.
+**Submission-ready with documented limitations.** The CSV and code archive passed reproduction and local validation. The final transcript archive includes three genuine Codex session exports, including the completed Phase 5 implementation and publication history.
 
 | Check | Result |
 | --- | --- |
@@ -13,7 +13,7 @@
 | Worked samples | 37/37 allocations and unallocated balances match. 24 PASS, 13 REVIEW, 0 FAIL |
 | Tests | 109 passed, including 31 unit and 78 integration |
 | Original data | 131 of 131 SHA-256 hashes matched the saved Phase 4 baseline |
-| Packaging | All ZIP levels passed CRC and path checks. Code extraction reproduced the submitted CSV byte for byte. Credential pattern scan completed and staged rollouts were redacted |
+| Packaging | All ZIP levels passed CRC and path checks. The 28-file code ZIP and 500-record CSV retained their recorded hashes. The transcript has two root entries and three validated session exports. Credential pattern scans passed |
 | Official scoring | No official evaluator score was obtained |
 
 See the [34-case review](FINAL_HELD_CASE_REVIEW.md), [live execution report](FINAL_LIVE_EXECUTION.md), [independent output audit](FINAL_OUTPUT_AUDIT.md), and [package and trace inventory](SUBMISSION_PACKAGE_MANIFEST.md). Some creative judgments and case-specific comparisons still require manual review. The full 500-case live inference pass remains incomplete. The final run uses the conservative fallback path for all cases without completed inference.
@@ -22,8 +22,6 @@ See the [34-case review](FINAL_HELD_CASE_REVIEW.md), [live execution report](FIN
 | --- | ---: | --- |
 | `code.zip` | 335,071 | `2c646ab0781353aa81d80945056727ad07320eb88a246953e0a9132f9d090544` |
 | `output.csv` | 2,781,769 | `4d1d22b63eecb921fddf566312a9ae0ef26c24715d0a8d80a0eca3c7a9bb88ca` |
-| `chat_transcript.zip` | 2,027,685 | `0dd62fa0e84f8f2c7757803e4a4de8b47d09cdb7fffe9b0c604033a11fc788b5` |
+| `chat_transcript.zip` | 3,036,166 | `82eade87daf6b5b4584c1463c1fb9e28b0e9623502274406b2797a65002f991e` |
 
-At package verification, `main` was at Phase 4 commit `e9de9ab3a356209c1c08846394cf9399de325eb9`. The personal origin is `https://github.com/Dheeraj8601/hackerrank-december.git` and the reference upstream is `https://github.com/interviewstreet/hackerrank-orchestrate-december26.git`. Generated files, logs, staged rollouts and checkpoints are ignored. Publishing the source and documentation is separate from submitting the three artifacts. The transcript still requires the complete Phase 5 rollout.
-
-After the session closes, the local packaging script `.runs/phase5/package.py` can stage its completed rollout, apply the same redaction checks and rebuild the archives. The transcript SHA-256 and session inventory will then need to be refreshed.
+The local checkout is on `main` at published implementation commit `b143cd6d6319e211704ab69702788112d0e3df6f`. Generated files, logs, staged rollouts and checkpoints are ignored. This packaging update changed the local transcript and the two verification reports. No Git commit, push, or submission upload occurred during transcript completion.

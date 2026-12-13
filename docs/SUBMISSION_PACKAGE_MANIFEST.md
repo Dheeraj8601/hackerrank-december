@@ -4,9 +4,11 @@
 | --- | ---: | --- |
 | `code.zip` | 335,071 | `2c646ab0781353aa81d80945056727ad07320eb88a246953e0a9132f9d090544` |
 | `output.csv` | 2,781,769 | `4d1d22b63eecb921fddf566312a9ae0ef26c24715d0a8d80a0eca3c7a9bb88ca` |
-| `chat_transcript.zip` | 2,027,685 | `0dd62fa0e84f8f2c7757803e4a4de8b47d09cdb7fffe9b0c604033a11fc788b5` |
+| `chat_transcript.zip` | 3,036,166 | `82eade87daf6b5b4584c1463c1fb9e28b0e9623502274406b2797a65002f991e` |
 
-`output.csv` contains 500 data records and a header. The two root entries in `chat_transcript.zip` are `log.txt` and `agent-trace.zip`. Both outer ZIPs and the inner ZIP passed the Python `zipfile` CRC check. The inner ZIP stores the two closed rollouts under `agent-trace/codex/`. Staged records were parsed as JSONL and scanned for credentials and personal data. The archive log includes the redaction counts. The active Phase 5 rollout is pending completion and export. Unrelated December 10 rollouts were excluded by checkout path.
+`output.csv` contains the exact eight-column header, 500 unique scored case IDs, and valid JSON arrays of objects in all five JSON columns. Its hash and the code ZIP hash matched the previous manifest. The two root entries in `chat_transcript.zip` are `log.txt` and `agent-trace.zip`. Both outer ZIPs and the inner ZIP passed the Python `zipfile` CRC check. The inner ZIP contains three genuine Codex exports under `agent-trace/codex/`. The two previously archived exports retained their original packaged bytes. All three JSONL files parsed successfully and passed the credential pattern scan. The development log records the redactions.
+
+The Phase 5 export matches the checkout path and Codex session ID. It preserves the original records through the completion of the publication turn at `2026-12-13T02:32:08.706Z`. Codex later appended the packaging turn to the same file. That turn is recorded in `log.txt` and excluded from the completed rollout export. Unrelated December 10 rollouts were excluded by checkout path.
 
 ## Code archive contents
 
@@ -51,3 +53,4 @@ A fresh extraction regenerated the exact CSV bytes using the supplied external d
 | --- | ---: | ---: |
 | `rollout-2026-12-12T18-25-02-01a26a52-33f2-77e0-81cc-2f559d09ce7a.jsonl` | 1,381 | 453 |
 | `rollout-2026-12-12T22-43-09-01a26b3e-845a-72e0-8bb6-adeea9750e10.jsonl` | 1,050 | 163 |
+| `rollout-2026-12-13T07-05-42-01a26d0a-9dc9-7950-9ab2-821311c5b037.jsonl` | 1,546 | 208 |
